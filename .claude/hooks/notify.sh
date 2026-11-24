@@ -13,6 +13,10 @@
 # 手動で止めたいときは別ターミナルかセッション内で以下を実行する。
 #
 #   ~/.claude/hooks/notify.sh quiet
+#
+# bg セッション（claude --bg）は誰も見ていないので、stop・quiet・mute では何もしない。
+# mute のフラグと再通知のプロセスは全セッションで共有しているので、子が触ると指揮役の声かけが消えるため。
+# 許可待ちの notification は、ユーザーが attach して承認する必要があるので bg でも鳴らす。
 
 set -uo pipefail
 
@@ -110,6 +114,24 @@ function turn_kind () {
   ' 2>/dev/null || echo had_tool_use
 }
 
+# bg セッションかどうか。シェルの環境変数で分かればそれを使い、
+# hook に環境変数が渡らない場合に備えて、session_id を claude agents の kind でも確かめる。
+function is_background () {
+  local session_id=${1:-}
+  [ "${CLAUDE_CODE_SESSION_ATTENDED:-}" = 0 ] && return 0
+  [ -n "${CLAUDE_JOB_DIR:-}" ] && return 0
+  [ -n "${session_id}" ] || return 1
+  command -v claude >/dev/null 2>&1 || return 1
+  claude agents --json 2>/dev/null \
+    | jq -e --arg sid "${session_id}" 'any(.[]; .sessionId == $sid and .kind == "background")' >/dev/null 2>&1
+}
+
+# hook から呼ばれたときだけ標準入力の JSON を読む。手で実行したときは端末なので読まない。
+function read_input () {
+  [ -t 0 ] && return 0
+  cat
+}
+
 command -v say >/dev/null 2>&1 || exit 0
 
 event=${1:-}
@@ -120,6 +142,8 @@ case "${event}" in
 
   stop)
     input=$(cat)
+    # bg セッションは黙る。mute のフラグも消費しない（指揮役の mute を子が使ってしまわないように）。
+    is_background "$(printf '%s' "${input}" | json_value session_id)" && exit 0
     # mute されたターンは黙って通り過ぎる。
     if [ -f "${STATE_DIR}/mute" ]; then
       rm -f "${STATE_DIR}/mute"
@@ -142,11 +166,15 @@ case "${event}" in
     ;;
 
   quiet)
+    input=$(read_input)
+    # 子の UserPromptSubmit・SessionEnd で、指揮役の「確認して」を止めない。
+    is_background "$(printf '%s' "${input}" | json_value session_id)" && exit 0
     stop_all
     rm -f "${STATE_DIR}/mute"
     ;;
 
   mute)
+    is_background && exit 0
     stop_all
     mkdir -p "${STATE_DIR}"
     touch "${STATE_DIR}/mute"
