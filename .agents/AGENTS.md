@@ -73,15 +73,15 @@
 Slack・メール・チャットなどにユーザーが自分で送る文面を出すときは、そのまま貼れる形で渡す。
 
 - 最終版は返答の最後に、前後に説明を挟まず単独で置く。修正したら毎回、修正後の全文を置き直す
-- 同じ内容を `pbcopy` でクリップボードにも入れ、入れたことを一言添える
+- クリップボードを操作できる環境では、同じ内容をクリップボードにも入れ、入れたことを一言添える
 - Slack 向けは Slack の書式に合わせる。見出しに Markdown の強調は使わず、`▼` を付ける
-- Slack の文面は `slack-message-style` スキルを読んでから書く。口調・言い回しはユーザー本人の発言から作ったもの
+- Slack の文面を書くときは、利用できる場合に `slack-message-style` スキルを読んでから書く。口調・言い回しはユーザー本人の発言から作ったもの
 - Slack では、メンションと挨拶・断りの 1 行のあとに結論を置いてよい
-- 送信の判断はユーザーのまま。Claude が送る場合の Security Rules は変わらない
+- 送信の判断はユーザーのまま。エージェントが送る場合の Security Rules は変わらない
 
 ## ユーザーへの確認事項
 
-確認事項は、ユーザーが前のやりとりを見返さずに答えられるよう 1 件ずつ自己完結させる。AskUserQuestion を使わずに文章で聞くときも同じ。
+確認事項は、ユーザーが前のやりとりを見返さずに答えられるよう 1 件ずつ自己完結させる。質問ツールを使わずに文章で聞くときも同じ。
 
 - 何の件か・なぜ聞くか・推奨を 1〜2 行で添える。前のターンで説明済みでも省かない
 - 番号や ID だけで呼ばない。「2は」「105116 は」ではなく「Gemfile.lock 修正 PR #105116 は」のように名前と一緒に書く
@@ -92,7 +92,7 @@ GitHub 上の PR に追加でコード修正を入れたら、PR の説明文も
 
 ## PR 作成後のモニタリング
 
-PR を作ったセッションは、頼まれていなくても新しいコメント・CI の失敗・マージコンフリクトを見張る。Monitor ツールで `~/Documents/work/.claude/skills/morning-routine/scripts/pr_watch.sh <PR URL>` を `timeout_ms: 1800000` で起動し、時間切れの通知が来たら起動し直す。「動きなし」が出たら終えてよい。今の状態を 1 回だけ見たいときは `--once` を付ける。
+PR を作ったセッションは、頼まれていなくても新しいコメント・CI の失敗・マージコンフリクトを見張る。Claude の場合は Monitor ツールで `~/Documents/work/.claude/skills/morning-routine/scripts/pr_watch.sh <PR URL>` を `timeout_ms: 1800000` で起動し、時間切れの通知が来たら起動し直す。それ以外の環境では、利用できる監視手段で確認する。`~/Documents/work/.claude/skills/morning-routine/scripts/pr_watch.sh` が使える環境では、PR の URL を渡して実行する。「動きなし」が出たら終えてよい。今の状態を 1 回だけ見たいときは `--once` を付ける。
 
 # PR マージ後の後始末
 
@@ -101,8 +101,9 @@ PR を作ったセッションは、頼まれていなくても新しいコメ�
 - worktree に未コミットの変更が残っていれば、中身を確かめたうえで `git worktree remove --force` してよい
 - squash merge で `git branch -d` が通らなければ `git branch -D` してよい
 - 上の 2 つは Security Rules の「破壊的な Git 操作」の例外とする
-- `claude --bg -w` で起動した子セッションの worktree は `claude rm <id>` で子ごと消す
 
-# 音声での声かけ
+- Claude の場合、`claude --bg -w` で起動した子セッションの worktree は `claude rm <id>` で子ごと消す
+
+# 音声での声かけ（Claude の場合）
 
 声かけは hooks の `~/.claude/hooks/notify.sh` が行い、bg セッションでは自動で黙る。対話セッションで、作業が続いていてユーザーのアクションも要らないターンだけ、最後に `~/.claude/hooks/notify.sh mute` を実行して次の声かけを 1 回飛ばす。
