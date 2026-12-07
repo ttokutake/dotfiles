@@ -98,14 +98,4 @@ PR を作ったセッションは、頼まれていなくても新しいコメ�
 
 # PR マージ後の後始末
 
-作業中の PR がマージされたと言われたら、マージ済みを確かめてから、使っていた worktree・作業ブランチを消し、デフォルトブランチを最新にする。
-
-- worktree に未コミットの変更が残っていれば、中身を確かめたうえで `git worktree remove --force` してよい
-- squash merge で `git branch -d` が通らなければ `git branch -D` してよい
-- 上の 2 つは Security Rules の「破壊的な Git 操作」の例外とする
-
-- Claude の場合、`claude --bg -w` で起動した子セッションの worktree は `claude rm <id>` で子ごと消す
-
-# 音声での声かけ（Claude の場合）
-
-声かけは hooks の `~/.claude/hooks/notify.sh` が行い、bg セッションでは自動で黙る。対話セッションで、作業が続いていてユーザーのアクションも要らないターンだけ、最後に `~/.claude/hooks/notify.sh mute` を実行して次の声かけを 1 回飛ばす。
+作業中の PR がマージされたと言われたら、`~/Documents/work/.claude/skills/morning-routine/scripts/post_merge_cleanup.sh <PR URL>` で worktree・作業ブランチ・子セッションを片付け、デフォルトブランチを最新にする。このスクリプトが行う `--force` での worktree の削除と `git branch -D` は、Security Rules の「破壊的な Git 操作」の例外とする。
