@@ -86,10 +86,6 @@ Slack・メール・チャットなどにユーザーが自分で送る文面を
 
 GitHub 上の PR に追加でコード修正を入れたら、PR の説明文も実態に合わせて直す。
 
-## PR 作成後のモニタリング
-
-PR を作ったセッションは、頼まれていなくても新しいコメント・CI の失敗・マージコンフリクトを見張る。`~/Documents/work/.claude/skills/morning-routine/scripts/pr_watch.sh <PR URL>` が使える環境ではこれを使い、「動きなし」が出たら終えてよい。今の状態を 1 回だけ見たいときは `--once` を付ける。Claude Code では Monitor ツールで `timeout_ms: 1800000` で起動し、時間切れの通知が来たら起動し直す。使えない環境では、利用できる監視手段で確認する。
-
 # PR マージ後の後始末
 
 作業中の PR がマージされたと言われたら、`~/Documents/work/.claude/skills/morning-routine/scripts/post_merge_cleanup.sh <PR URL>` で worktree・作業ブランチ・子セッションを片付け、デフォルトブランチを最新にする。このスクリプトが行う `--force` での worktree の削除と `git branch -D` は、Security Rules の「破壊的な Git 操作」の例外とする。
