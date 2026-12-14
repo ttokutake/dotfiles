@@ -14,6 +14,7 @@ files_to_link="
   .bashrc
   .claude/CLAUDE.md
   .claude/hooks/notify.sh
+  .claude/hooks/pr_watch_reminder.sh
   .gitconfig
   .ssh/config
   .tool-versions
