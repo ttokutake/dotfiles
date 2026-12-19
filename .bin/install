@@ -4,6 +4,8 @@ set -euo pipefail
 
 REPOSITORY=$HOME/repositories/dotfiles
 
+bash "$REPOSITORY/.bin/install-agent-guides" "$REPOSITORY"
+
 function prepare_directory () {
   local file_name=$1
   local directory_path=$(dirname ${file_name})
@@ -12,7 +14,6 @@ function prepare_directory () {
 
 files_to_link="
   .bashrc
-  .claude/CLAUDE.md
   .claude/hooks/notify.sh
   .claude/hooks/pr_watch_reminder.sh
   .gitconfig

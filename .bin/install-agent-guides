@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+
+set -euo pipefail
+
+repository=${1:?Usage: install-agent-guides /absolute/path/to/dotfiles}
+guide=$repository/.agents/AGENTS.md
+legacy_claude_guide=$repository/.claude/CLAUDE.md
+
+if [[ ! -s "$guide" ]]; then
+  printf 'Agent guide missing or empty: %s\n' "$guide" >&2
+  exit 1
+fi
+
+link_guide() {
+  local destination=$1
+  local legacy_target=${2:-}
+  local current_target
+
+  if [[ -L "$destination" ]]; then
+    current_target=$(readlink "$destination")
+    if [[ "$current_target" == "$guide" ]]; then
+      return
+    fi
+    if [[ -n "$legacy_target" && "$current_target" == "$legacy_target" && ! -e "$destination" ]]; then
+      ln -sfn "$guide" "$destination"
+      return
+    fi
+  elif [[ ! -e "$destination" ]]; then
+    mkdir -p "$(dirname "$destination")"
+    ln -s "$guide" "$destination"
+    return
+  fi
+
+  printf 'Leaving existing agent guide unchanged: %s\n' "$destination" >&2
+}
+
+link_guide "$HOME/.claude/CLAUDE.md" "$legacy_claude_guide"
+link_guide "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
