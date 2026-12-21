@@ -2,7 +2,7 @@
 
 # Claude Code hooks から呼ばれる音声通知スクリプト。
 #
-#   notify.sh stop           作業が終わってユーザー入力待ちになったとき（Stop hook）
+#   notify.sh stop           作業が終わってユーザー入力待ちになったとき（Stop hook）。CLAUDE_NOTIFY_STOP_SILENT=1 なら黙る
 #   notify.sh notification   許可待ちなどでブロックしたとき（Notification hook）
 #   notify.sh quiet          再通知を止める（UserPromptSubmit / SessionEnd hook、手動実行）
 #   notify.sh mute           次の stop を 1 回だけ黙らせる（作業継続中のターンで Claude が使う）
@@ -147,6 +147,12 @@ case "${event}" in
     # mute されたターンは黙って通り過ぎる。
     if [ -f "${STATE_DIR}/mute" ]; then
       rm -f "${STATE_DIR}/mute"
+      exit 0
+    fi
+    # CLAUDE_NOTIFY_STOP_SILENT=1 のときは「終わったよ」を言わず、このセッションの「確認して」の繰り返しだけ止める。
+    # 許可を出したあとターンが終わっても「確認して」が鳴り続けないようにするため。
+    if [ "${CLAUDE_NOTIFY_STOP_SILENT:-0}" = 1 ]; then
+      stop_one "$(state_file "$(printf '%s' "${input}" | json_value session_id)")"
       exit 0
     fi
     if [ "${CLAUDE_NOTIFY_ALWAYS:-0}" != 1 ]; then
