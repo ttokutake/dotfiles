@@ -3,11 +3,18 @@
 set -euo pipefail
 
 repository=${1:?Usage: install-agent-guides /absolute/path/to/dotfiles}
+skill=personal-app-bootstrap
+source_dir=$repository/.agents/skills/$skill
 guide=$repository/.agents/AGENTS.md
 legacy_claude_guide=$repository/.claude/CLAUDE.md
 
 if [[ ! -s "$guide" ]]; then
   printf 'Agent guide missing or empty: %s\n' "$guide" >&2
+  exit 1
+fi
+
+if [[ ! -s "$source_dir/SKILL.md" ]]; then
+  printf 'Skill missing or empty: %s\n' "$source_dir/SKILL.md" >&2
   exit 1
 fi
 
@@ -36,3 +43,25 @@ link_guide() {
 
 link_guide "$HOME/.claude/CLAUDE.md" "$legacy_claude_guide"
 link_guide "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
+
+# Link only this folder. Codex also scans its older per-user skills directory.
+skills=$HOME/.agents/skills
+destination=$skills/$skill
+legacy=${CODEX_HOME:-$HOME/.codex}/skills/$skill
+if [[ "$destination" -ef "$source_dir" ]]; then
+  exit 0
+fi
+for path in "$destination" "$legacy"; do
+  if [[ -e "$path" || -L "$path" ]]; then
+    printf 'Leaving existing skill unchanged: %s\n' "$path" >&2
+    exit 0
+  fi
+done
+for path in "$HOME/.agents" "$skills"; do
+  if [[ -L "$path" || ( -e "$path" && ! -d "$path" ) ]]; then
+    printf 'Skipping skill installation through existing path: %s\n' "$path" >&2
+    exit 0
+  fi
+done
+mkdir -p "$skills"
+ln -s "$source_dir" "$destination"
