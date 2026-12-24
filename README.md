@@ -16,6 +16,9 @@ To install just the guides and skill, run this from the dotfiles checkout:
 bash .bin/install-agent-guides "$PWD"
 ```
 
+For Codex only, run `bash .bin/install-agent-guides --codex-only "$PWD"`
+to link the guide and skill without touching Claude Code settings.
+
 To test the link installation in a temporary home:
 
 ```sh

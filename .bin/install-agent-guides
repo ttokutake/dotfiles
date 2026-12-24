@@ -2,7 +2,16 @@
 
 set -euo pipefail
 
-repository=${1:?Usage: install-agent-guides /absolute/path/to/dotfiles}
+codex_only=false
+if [[ ${1:-} == --codex-only ]]; then
+  codex_only=true
+  shift
+fi
+if [[ $# -ne 1 || ${1:-} != /* ]]; then
+  printf 'Usage: install-agent-guides [--codex-only] /absolute/path/to/dotfiles\n' >&2
+  exit 2
+fi
+repository=$1
 skill=personal-app-bootstrap
 source_dir=$repository/.agents/skills/$skill
 guide=$repository/.agents/AGENTS.md
@@ -41,7 +50,9 @@ link_guide() {
   printf 'Leaving existing agent guide unchanged: %s\n' "$destination" >&2
 }
 
-link_guide "$HOME/.claude/CLAUDE.md" "$legacy_claude_guide"
+if [[ $codex_only == false ]]; then
+  link_guide "$HOME/.claude/CLAUDE.md" "$legacy_claude_guide"
+fi
 link_guide "${CODEX_HOME:-$HOME/.codex}/AGENTS.md"
 
 # Link only this folder. Codex also scans its older per-user skills directory.

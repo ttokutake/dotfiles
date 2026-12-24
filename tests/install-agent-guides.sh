@@ -24,12 +24,25 @@ cp "$root/.agents/skills/$skill/SKILL.md" "$source_dir/"
 printf 'unrelated skill\n' > "$skills/other/SKILL.md"
 
 install_guides() {
-  bash "$root/.bin/install-agent-guides" "$repository"
+  bash "$root/.bin/install-agent-guides" "$@" "$repository"
 }
 
 assert_guide() {
   [[ "$(readlink "$1")" == "$guide" ]] && cmp -s "$guide" "$1"
 }
+
+# A Codex-only setup neither creates a Claude directory nor repairs legacy links.
+(
+  export HOME="$tmp/codex only"
+  install_guides --codex-only
+  [[ ! -e "$HOME/.claude" ]]
+  mkdir "$HOME/.claude"
+  ln -s "$repository/.claude/CLAUDE.md" "$HOME/.claude/CLAUDE.md"
+  install_guides --codex-only
+  [[ "$(readlink "$HOME/.claude/CLAUDE.md")" == "$repository/.claude/CLAUDE.md" ]]
+  assert_guide "$HOME/.codex/AGENTS.md"
+  [[ "$(readlink "$HOME/.agents/skills/$skill")" == "$source_dir" ]]
+)
 
 install_guides
 assert_guide "$claude"
