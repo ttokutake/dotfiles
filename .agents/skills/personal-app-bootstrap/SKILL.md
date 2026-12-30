@@ -21,9 +21,15 @@ description: 個人向けWebアプリの新規作成・初回デプロイ・共�
 
 README・仕様・設計と、Node・pnpmの指定、package.json、ロックファイル、Actions、Wrangler、必要な infra を照合する。Dependency Review・CodeQL・Renovateの設定と、実際の必須チェック・実行履歴・Botの稼働は分けて確認する。
 
+### 文書のバージョン表記
+
+README・docs 配下・AGENTS.md に Node・pnpm・Wrangler などのランタイムやツールの固定版を転記しない。版の参照元は `.node-version`、`package.json`、ロックファイル、CI の実設定に絞り、文書から該当箇所へ案内する。
+
+定期点検では各アプリの同じ main SHA で上記文書のツール名を検索し、前後の説明・表・コマンドを設定と照合する。重複する版番号だけを修正候補にする。API・プロトコル・スキーマの版、互換性の制約、過去の検証を再現する条件、コマンドの実行に不可欠な版指定は、必要な理由を添えて残す。
+
 ### 共通設定と定期点検
 
-共通構成の見直しと既存の定期点検では、Cloud の dotfiles ルートで既存の Python 3・PyYAML・認証済み gh を使う。
+共通構成の見直しと既存の定期点検では、Cloud の dotfiles ルートで既存の Python・PyYAML・認証済み gh を使う。
 
 ```sh
 python -X utf8 .agents/skills/personal-app-bootstrap/check.py
@@ -39,7 +45,10 @@ python -X utf8 .agents/skills/personal-app-bootstrap/check.py
 
 報告では Cloud の差分・Windows で補った結果・残る未確認を SHA と項目別に分ける。アクセス不能や非開示を「登録なし」と解釈せず、差分・未確認が残れば合格にしない。
 
-新規作成時は `ci.yml`（CI）の `verify`、CodeQL Default setup、main 限定の `cloudflare-production` を基本にする。限定公開だけ `cloudflare-read` と `access-audit.yml`（Production Access audit）を追加する。旧名は送信側・必須チェックの両方を確認する。写真の `PHOTO_BACKUP_MODE` は未設定を許容する。
+新規作成時は `ci.yml`（CI）の `verify`、CodeQL Default setup、main 限定の `cloudflare-production` を基本にする。限定公開だけ `cloudflare-read` と `access-audit.yml`（Production Access audit）を追加する。旧名は送信側・必須チェックの両方を確認する。
+
+- 写真と買い物リストの認証用 Secret は `cloudflare-production` の `ACCESS_ALLOWED_EMAILS_JSON`。写真では先行登録を許容し、配信時は必須とする。旧 `MEMBERS` が登録や参照に残れば移行中の差分とする。
+- 写真の `PHOTO_BACKUP_MODE` は未登録なら OFF。登録時だけ gh 内で分類し、生の値を出さない。`PHOTO_BACKUP_TARGET` は両環境の Secret とし、片側だけの登録や旧リポジトリ変数の残存を検出する。リポジトリ変数は `CLOUDFLARE_ACCOUNT_ID` と初回監査後の `PHOTO_BACKUP_PIN`。App ID・ホスト・UUID は自動取得する。
 
 ## 2. 実行環境と機能の境界で構成する
 
@@ -66,7 +75,7 @@ Linuxのクリーン環境で `pnpm install --frozen-lockfile`、既存のチェ
 保護された main のGitHub Actionsから検証済み成果物をWranglerで直接配信する。PRからの配信と公開プレビューは無効にし、二重配信・再実行・古いSHAからの配信を防ぐ。旧チェック名に合わせてWorkers Buildsを復活させない。
 
 - 公開アプリに不要なAccessやデモモードを足さない。架空データは試験内に限る。
-- 限定アプリはHTML・アセット・API・PDFの全経路を保護する。チラシ・買い物リストの例では自アプリのAccess設定とポリシーの紐付けを読み取り専用で照合し、失敗時はマージ・配信を止める。共有ポリシー全体の監査は各アプリへ重複導入しない。監査コードは信頼済みmainから実行し、PRからは宣言だけ読む。
+- 限定アプリはHTML・アセット・API・PDFの全経路を保護する。保護された main で配信前・日次・手動の監査を行い、自アプリの Access 設定・ポリシー・Worker の紐付けだけを読み取り専用で照合する。監査が成功した場合だけ配信する。写真の日次監査は配信 ON かつ必要な設定がそろったときだけ実行する。PR 後の `workflow_run` や PR 用ステータスの書き込み、共有ポリシー全体の重複監査は行わない。
 - 配信用トークンは対象Workerの最小権限に絞り、読み取り用は必要時だけ分ける。本人の設定作業は場所・変数名・権限・確認方法をまとめて示し、秘密値は求めない。
 
 ## 5. 利用者の入口で確認する
