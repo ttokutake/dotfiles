@@ -145,6 +145,16 @@ class Comparison(unittest.TestCase):
             self.assertEqual(args[args.index("--json") + 1], "name")
             self.assertEqual(args[-2:], ["--env", check.PROD])
 
+    def test_flyer_unused_secret_and_double_deploy_guard(self):
+        self.data["/actions/secrets"] = ["ACCESS_ALLOWED_EMAILS_JSON"]
+        path = "/contents/.github/workflows/ci.yml"
+        self.data[path] = workflow(base64.b64decode(self.data[path]["content"]).decode()
+                                   + "    steps: [{name: Reject overlapping Workers Builds, run: test}]\n")
+        diff = str(check.compare("supermarket-flyers", self.get)[1])
+        self.assertIn("不要候補 repo secret ACCESS_ALLOWED_EMAILS_JSON", diff)
+        self.assertNotIn("legacy ci.yml", diff)
+        self.assertNotIn("不要候補", str(check.compare("shared-shopping-list", self.get)[1]))
+
     def test_retired_drift_gate(self):
         self.data["/contents/.github/workflows"].append("access-drift.yml")
         self.data["/contents/.github/workflows/access-drift.yml"] = workflow("""
@@ -163,10 +173,18 @@ jobs:
     def test_audit_trigger_exceptions(self):
         audit = {"audit": {}}
         events = {"workflow_dispatch": "", "workflow_call": {}}
-        self.assertFalse(check.workflow_diff("photo-backup", "access-audit.yml", events, audit))
+        self.assertTrue(check.workflow_diff("photo-backup", "access-audit.yml", events, audit))
         self.assertTrue(check.workflow_diff("supermarket-flyers", "access-audit.yml", events, audit))
         self.assertFalse(check.workflow_diff("supermarket-flyers", "access-audit.yml",
                                              {"workflow_dispatch": "", "schedule": [{"cron": "0 0 * * *"}]}, audit))
+
+    def test_shopping_drops_post_pr_audit(self):
+        events = {"workflow_dispatch": "", "schedule": [{"cron": "37 22 * * *"}]}
+        jobs = {"preflight": {}, "inspect": {}}
+        self.assertFalse(check.workflow_diff("shared-shopping-list", "access-audit.yml", events, jobs))
+        events["workflow_run"] = {"workflows": ["CI"], "types": ["completed"]}
+        self.assertIn("移行差分 workflow_run", str(check.workflow_diff(
+            "shared-shopping-list", "access-audit.yml", events, jobs)))
 
     def test_drift(self):
         self.data[""]["allow_squash_merge"] = True
@@ -180,6 +198,170 @@ jobs:
         for label in ["allow_squash_merge", "bypass", "verify", "CLOUDFLARE_WRITE_TOKEN", "tag",
                       "Dependabot", "codeql.yml", "access-audit.yml", "cloudflare-read", "ACCESS_ALLOWED_EMAILS_JSON"]:
             self.assertIn(label, str(diff))
+
+
+class PhotoReadiness(unittest.TestCase):
+    def setUp(self):
+        self.data = fixture()
+        self.data["/contents/.github/workflows"].append("access-audit.yml")
+        self.data["/actions/workflows"].append(
+            [".github/workflows/access-audit.yml", "Production Access audit", "active"])
+        self.data["/contents/.github/workflows/ci.yml"] = workflow("""
+name: CI
+on: {pull_request: '', push: {branches: [main]}}
+jobs:
+  verify: {}
+  audit:
+    needs: verify
+    uses: ./.github/workflows/access-audit.yml
+    if: &production github.event_name == 'push' && github.ref == 'refs/heads/main' && github.ref_protected && vars.PHOTO_BACKUP_MODE == 'publish'
+  publish:
+    needs: [verify, audit]
+    environment: cloudflare-production
+    if: *production
+    env:
+      ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+      TARGET: ${{ secrets.PHOTO_BACKUP_TARGET }}
+      PIN: ${{ vars.PHOTO_BACKUP_PIN }}
+      AUTH: ${{ secrets.ACCESS_ALLOWED_EMAILS_JSON }}
+""")
+        self.data["/contents/.github/workflows/access-audit.yml"] = workflow("""
+name: Production Access audit
+on: {workflow_dispatch: {}, workflow_call: {}, schedule: [{cron: '0 0 * * *'}]}
+jobs:
+  audit:
+    environment: cloudflare-read
+    if: >-
+      github.ref == 'refs/heads/main' && github.ref_protected &&
+      (github.event_name != 'schedule' || (vars.PHOTO_BACKUP_MODE == 'publish' &&
+      vars.PHOTO_BACKUP_PIN != '' && vars.CLOUDFLARE_ACCOUNT_ID != ''))
+    steps: [{run: 'node infra/access.mjs'}]
+    env:
+      ACCOUNT: ${{ vars.CLOUDFLARE_ACCOUNT_ID }}
+      TOKEN: ${{ secrets.CLOUDFLARE_READ_TOKEN }}
+      TARGET: ${{ secrets.PHOTO_BACKUP_TARGET }}
+      PIN: ${{ vars.PHOTO_BACKUP_PIN }}
+""")
+        self.data["/environments"].append({"name": check.READ, "deployment_branch_policy": {"custom_branch_policies": True}})
+        self.data["/environments/cloudflare-read/deployment-branch-policies"] = [["branch", "main"]]
+        self.data["/environments/cloudflare-read/variables"] = []
+        self.data["/environments/cloudflare-read/secrets"] = self.audit = []
+        self.data["/environments/cloudflare-production/secrets"] = self.prod = []
+        self.data["/actions/variables"] = self.variables = []
+
+    def compare(self):
+        def get(repo, path, *args, **kwargs):
+            if path.startswith("/actions/variables/"):
+                self.assertEqual(path, "/actions/variables/PHOTO_BACKUP_MODE")
+                self.assertEqual(args, ('[.value == "publish", .value == "OFF"]',))
+            value = self.data[path.split("?")[0]]
+            if isinstance(value, Exception):
+                raise value
+            return value
+        return check.compare("photo-backup", get)[1:4]
+
+    def test_off_unconfigured(self):
+        diff, unknown, uses = self.compare()
+        self.assertEqual((diff, unknown), ([], []))
+        self.assertIn("PHOTO_BACKUP_MODE OFF (unconfigured)", uses)
+
+    def test_production_email_registered_before_target(self):
+        self.prod.append("ACCESS_ALLOWED_EMAILS_JSON")
+        diff, unknown, uses = self.compare()
+        self.assertEqual((diff, unknown), ([], []))
+        self.assertIn("PHOTO_BACKUP_MODE OFF (unconfigured)", uses)
+        self.assertIn("cloudflare-production 登録済み ACCESS_ALLOWED_EMAILS_JSON", uses)
+
+    def test_photo_old_main_is_not_a_pass_even_when_off(self):
+        self.prod.append(check.EMAILS)
+        path = "/contents/.github/workflows/ci.yml"
+        source = base64.b64decode(self.data[path]["content"]).decode()
+        self.data[path] = workflow(source.replace(check.EMAILS, "MEMBERS"))
+        diff, unknown, uses = self.compare()
+        self.assertIn("移行差分 ci.yml/publish@cloudflare-production secrets.MEMBERS", diff)
+        self.assertIn("missing use ci.yml@cloudflare-production ACCESS_ALLOWED_EMAILS_JSON", diff)
+        with redirect_stdout(io.StringIO()):
+            self.assertTrue(check.report({"photo-backup": ("abc", diff, unknown, uses, {})}))
+
+    def test_old_members_registration_is_extra(self):
+        self.prod.append("MEMBERS")
+        self.assertIn("cloudflare-production secrets extra MEMBERS", self.compare()[0])
+
+    def test_schedule_needs_publish_and_settings_even_when_currently_off(self):
+        path = "/contents/.github/workflows/access-audit.yml"
+        source = base64.b64decode(self.data[path]["content"]).decode()
+        for key in ["vars.PHOTO_BACKUP_MODE", "vars.PHOTO_BACKUP_PIN", "vars.CLOUDFLARE_ACCOUNT_ID"]:
+            self.data[path] = workflow(source.replace(key, "true"))
+            self.assertIn("check schedule guard", str(self.compare()[0]))
+
+    def test_off_before_first_pin(self):
+        self.variables.extend([check.ACCOUNT, check.MODE])
+        self.data["/actions/variables/" + check.MODE] = [False, True]
+        self.audit.extend([check.AUDIT, check.TARGET])
+        self.prod.append(check.TARGET)
+        diff, unknown, uses = self.compare()
+        self.assertEqual((diff, unknown), ([], []))
+        self.assertIn("PHOTO_BACKUP_MODE OFF (awaiting pin)", uses)
+
+    def test_off_pinned(self):
+        self.variables.extend([check.ACCOUNT, check.PIN])
+        self.audit.extend([check.AUDIT, check.TARGET])
+        self.prod.append(check.TARGET)
+        diff, unknown, uses = self.compare()
+        self.assertEqual((diff, unknown), ([], []))
+        self.assertIn("PHOTO_BACKUP_MODE OFF (pinned)", uses)
+
+    def test_partial_target_and_legacy_variable(self):
+        self.variables.extend([check.ACCOUNT, check.TARGET])
+        self.audit.extend([check.AUDIT, check.TARGET])
+        diff, _, _ = self.compare()
+        self.assertIn("repo variables extra PHOTO_BACKUP_TARGET", diff)
+        self.assertIn("cloudflare-production secrets missing PHOTO_BACKUP_TARGET", diff)
+        self.audit.remove(check.TARGET)
+        self.prod.append(check.TARGET)
+        self.assertIn("cloudflare-read secrets missing PHOTO_BACKUP_TARGET", self.compare()[0])
+
+    def test_publish_requires_all_settings(self):
+        self.variables.append(check.MODE)
+        self.data["/actions/variables/" + check.MODE] = [True, False]
+        diff, unknown, _ = self.compare()
+        self.assertFalse(unknown)
+        self.assertEqual(len(diff), 7)
+        for key in [check.ACCOUNT, check.PIN, check.TARGET, check.EMAILS, check.DEPLOY, check.AUDIT]:
+            self.assertIn("missing " + key, str(diff))
+        self.variables.extend([check.ACCOUNT, check.PIN])
+        self.audit.extend([check.TARGET, check.AUDIT])
+        self.prod.extend([check.TARGET, check.DEPLOY, check.EMAILS])
+        self.assertEqual(self.compare()[:2], ([], []))
+
+    def test_daily_and_fail_closed(self):
+        self.variables.append(check.MODE)
+        self.data["/actions/variables/" + check.MODE] = [True, False]
+        path = "/contents/.github/workflows/access-audit.yml"
+        source = base64.b64decode(self.data[path]["content"]).decode()
+        self.data[path] = workflow(source.replace(", schedule: [{cron: '0 0 * * *'}]", "")
+                                   .replace("    steps:", "    continue-on-error: true\n    steps:")
+                                   + "\npermissions: {statuses: write}\n")
+        diff = str(self.compare()[0])
+        for label in ["daily own binding", "continue-on-error", "PR status write"]:
+            self.assertIn(label, diff)
+
+    def test_wrong_secret_is_not_optional(self):
+        self.prod.append("MEMBER_TYPO")
+        self.audit.append(check.EMAILS)
+        diff, _, _ = self.compare()
+        self.assertIn("cloudflare-production secrets extra MEMBER_TYPO", diff)
+        self.assertIn("cloudflare-read secrets extra " + check.EMAILS, diff)
+
+    def test_mode_denied_or_invalid_never_counts_as_off(self):
+        self.variables.append(check.MODE)
+        self.data["/actions/variables/" + check.MODE] = OSError("403")
+        _, unknown, uses = self.compare()
+        self.assertIn("403", str(unknown))
+        self.assertNotIn("MODE OFF", str(uses))
+        self.data["/actions/variables/" + check.MODE] = [False, False]
+        self.assertIn("invalid PHOTO_BACKUP_MODE", self.compare()[0])
 
 
 if __name__ == "__main__":

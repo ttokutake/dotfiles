@@ -16,6 +16,8 @@ PRIVATE = ("supermarket-flyers", "shared-shopping-list", "photo-backup")
 PROD, READ = "cloudflare-production", "cloudflare-read"
 DEPLOY, AUDIT = "CLOUDFLARE_DEPLOY_TOKEN", "CLOUDFLARE_READ_TOKEN"
 ACCOUNT = "CLOUDFLARE_ACCOUNT_ID"
+MODE, PIN, TARGET = "PHOTO_BACKUP_MODE", "PHOTO_BACKUP_PIN", "PHOTO_BACKUP_TARGET"
+EMAILS = "ACCESS_ALLOWED_EMAILS_JSON"
 MERGE = dict(default_branch="main", allow_merge_commit=True, allow_squash_merge=False,
              allow_rebase_merge=False, allow_auto_merge=True, delete_branch_on_merge=True)
 CODEQL = dict(tool="CodeQL", security_alerts_threshold="high_or_higher", alerts_threshold="errors")
@@ -43,6 +45,11 @@ def fetch(repo, path, query=".", *, disabled_on_404=False):
     return json.loads(result.stdout)
 
 
+def daily(events):
+    return any(re.fullmatch(r"\d+ \d+ \* \* \*", item.get("cron", ""))
+               for item in events.get("schedule") or [])
+
+
 def workflow_diff(repo, file, events, jobs):
     issues = []
     events = events if isinstance(events, dict) else {}
@@ -62,16 +69,29 @@ def workflow_diff(repo, file, events, jobs):
                 needs = jobs[job].get("needs", [])
                 if gates - set([needs] if isinstance(needs, str) else needs):
                     issues.append(f"{file}/{job} needs {sorted(gates)}")
+        if repo in PRIVATE:
+            audit, publish = jobs.get("audit", {}), jobs.get("publish", {})
+            if (not audit.get("if") or audit.get("if") != publish.get("if")
+                    or re.search(r"\b(always|failure|cancelled)\s*\(", publish.get("if", ""))):
+                issues.append("ci.yml audit/publish guard")
         if repo == "photo-backup" and jobs.get("audit", {}).get("uses") != "./.github/workflows/access-audit.yml":
             issues.append("ci.yml/audit must call access-audit.yml")
     else:
         expected = {"preflight", "inspect"} if repo == "shared-shopping-list" else {"audit"}
-        triggers = {"workflow_dispatch", "workflow_call" if repo == "photo-backup" else "schedule"}
-        if repo == "shared-shopping-list":
-            triggers.add("workflow_run")
-            if events.get("workflow_run") != {"workflows": ["CI"], "types": ["completed"]}:
-                issues.append(file + " workflow_run CI completed")
-        if set(events) != triggers or ("schedule" in triggers and not events.get("schedule")):
+        triggers = {"workflow_dispatch", "schedule"}
+        if repo == "photo-backup":
+            triggers.add("workflow_call")
+            guard = jobs.get("audit", {}).get("if", "")
+            if not daily(events):
+                issues.append(file + " 移行差分 daily own binding audit")
+            elif not ("'schedule'" in guard and "vars.PHOTO_BACKUP_MODE == 'publish'" in guard
+                      and all(f"vars.{key} != ''" in guard for key in (PIN, ACCOUNT))):
+                issues.append(file + " check schedule guard (publish, PIN, account)")
+        elif not daily(events):
+            issues.append(file + " daily own binding audit")
+        if "workflow_run" in events:
+            issues.append(file + " 移行差分 workflow_run")
+        if set(events) - {"workflow_run", "schedule"} != triggers - {"schedule"}:
             issues.append(file + " triggers " + str(sorted(triggers)))
     if set(jobs) != expected:
         issues.append(file + " jobs mismatch " + str(sorted(set(jobs) ^ expected)))
@@ -105,9 +125,9 @@ def compare(repo, get=fetch):
             for key, value in expected.items():
                 expect(key, data.get(key), value)
 
-    def names(label, actual, wanted):
+    def names(label, actual, wanted, optional=()):
         if actual is not None:
-            for item in sorted(wanted - set(actual)):
+            for item in sorted(set(wanted).difference(actual, optional)):
                 diff.append(f"{label} missing {item}")
             for item in sorted(set(actual) - wanted):
                 diff.append(f"{label} extra {item}")
@@ -121,10 +141,11 @@ def compare(repo, get=fetch):
     if private:
         secrets[READ] = {AUDIT}
     if repo == "photo-backup":
-        variables.add("PHOTO_BACKUP_TARGET")
-        secrets[PROD].add("MEMBERS")
-    if repo == "shared-shopping-list":
-        secrets[PROD].add("ACCESS_ALLOWED_EMAILS_JSON")
+        variables.update({MODE, PIN})
+        secrets[PROD].add(TARGET)
+        secrets[READ].add(TARGET)
+    if repo in ("shared-shopping-list", "photo-backup"):
+        secrets[PROD].add(EMAILS)
 
     settings = read("", "{" + ",".join(MERGE) + ",security_and_analysis}")
     fields(settings, MERGE)
@@ -168,6 +189,20 @@ def compare(repo, get=fetch):
                 unknown.append(file + " invalid jobs/YAML")
                 complete = False
                 continue
+            if private:
+                if re.search(r"statuses:\s*write|/statuses/|createCommitStatus|write-all", source):
+                    diff.append(file + " PR status write")
+                if file in workflows:
+                    audit = jobs.get("audit", jobs.get("inspect", {}))
+                    if any(step.get("continue-on-error", "false") != "false"
+                           for step in [audit, *audit.get("steps", [])]):
+                        diff.append(file + " audit continue-on-error")
+                    if file == "access-audit.yml" or repo != "photo-backup":
+                        guard = audit.get("if", "")
+                        if (audit.get("environment") != READ or "github.ref_protected" not in guard
+                                or "github.ref == 'refs/heads/main'" not in guard
+                                or not any("infra/access" in step.get("run", "") for step in audit.get("steps", []))):
+                            diff.append(file + " protected main own binding audit")
             if file in workflows:
                 expect(file, flow.get("name", ""), workflows[file])
                 diff.extend(workflow_diff(repo, file, flow.get("on"), jobs))
@@ -192,8 +227,9 @@ def compare(repo, get=fetch):
                     uses.append(f"{where}@{env} {kind}.{key}")
                     seen.add((file, env, kind, key))
                     allowed = variables if kind == "vars" else secrets.get(env, set())
-                    if key not in allowed and not (repo == "photo-backup" and kind == "vars" and key == "PHOTO_BACKUP_MODE"):
-                        diff.append("unexpected " + uses[-1])
+                    if key not in allowed:
+                        prefix = "移行差分 " if repo == "photo-backup" and key == "MEMBERS" else "unexpected "
+                        diff.append(prefix + uses[-1])
             if re.search(r"\b(vars|secrets)\s*\[|toJSON\((vars|secrets)\)", source, re.I):
                 unknown.append(file + " indirect references")
             for number, line in enumerate(source.splitlines(), 1):
@@ -266,15 +302,57 @@ def compare(repo, get=fetch):
             policies = read(f"/environments/{scope}/deployment-branch-policies?per_page=100", "[.branch_policies[]|[.type,.name]]")
             if policies is not None:
                 expect(scope, policies, [["branch", "main"]])
-    for scope, keys in secrets.items():
+    registrations = {}
+    for scope in secrets:
         if scope != "repo" and envs is not None and scope not in [e["name"] for e in envs]:
             continue
         path = "/actions" if scope == "repo" else "/environments/" + scope
-        for kind, wanted in [("variables", variables if scope == "repo" else set()), ("secrets", keys)]:
-            found = read(f"{path}/{kind}")
-            if found is not None and repo == "photo-backup" and scope == "repo" and kind == "variables":
-                found = set(found) - {"PHOTO_BACKUP_MODE"}
-            names(scope + " " + kind, found, wanted)
+        for kind in ("variables", "secrets"):
+            registrations[scope, kind] = read(f"{path}/{kind}")
+
+    if (repo == "supermarket-flyers" and sha and complete
+            and EMAILS in (registrations["repo", "secrets"] or [])
+            and not any(t[2:] == ("secrets", EMAILS) for t in seen)):
+        diff.append("不要候補 repo secret ACCESS_ALLOWED_EMAILS_JSON (workflow参照なし)")
+        registrations["repo", "secrets"] = set(registrations["repo", "secrets"]) - {EMAILS}
+
+    # Workflow references stay mandatory even before credentials are provisioned.
+    optional = set()
+    if repo == "photo-backup":
+        registered = registrations.get(("repo", "variables"))
+        prod = registrations.get((PROD, "secrets"))
+        audit = registrations.get((READ, "secrets"))
+        mode = None
+        if registered is not None:
+            mode = "OFF"
+            if MODE in registered:
+                # Only a pair of booleans may leave gh. Never pass through the value.
+                flags = read("/actions/variables/" + MODE, '[.value == "publish", .value == "OFF"]')
+                if flags == [True, False]:
+                    mode = "publish"
+                elif flags != [False, True]:
+                    mode = None
+                    if flags is not None:
+                        diff.append("invalid " + MODE)
+        optional.add(MODE)
+        if mode != "publish":
+            optional.update({PIN, EMAILS, DEPLOY})
+            if PIN not in (registered or []) and not any(TARGET in (keys or []) for keys in (prod, audit)):
+                optional.update({TARGET, ACCOUNT, AUDIT})
+        if mode == "OFF" and prod is not None and audit is not None:
+            if (TARGET in prod) != (TARGET in audit) or (TARGET not in prod and PIN in registered):
+                stage = "incomplete"
+            else:
+                stage = "pinned" if PIN in registered else "awaiting pin" if TARGET in audit else "unconfigured"
+            uses.append(f"{MODE} OFF ({stage})")
+            if EMAILS in prod:
+                uses.append("cloudflare-production 登録済み " + EMAILS)
+        elif mode == "publish":
+            uses.append(MODE + " publish requested")
+
+    for (scope, kind), found in registrations.items():
+        wanted = secrets[scope] if kind == "secrets" else variables if scope == "repo" else set()
+        names(scope + " " + kind, found, wanted, optional)
     return sha, diff, unknown, uses, renovate
 
 
