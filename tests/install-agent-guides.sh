@@ -21,6 +21,7 @@ mkdir -p "$(dirname "$guide")"
 cp "$root/.agents/AGENTS.md" "$guide"
 mkdir -p "$source_dir" "$skills/other"
 cp "$root/.agents/skills/$skill/SKILL.md" "$source_dir/"
+cp "$root/.agents/skills/$skill/check.py" "$source_dir/"
 printf 'unrelated skill\n' > "$skills/other/SKILL.md"
 
 install_guides() {
@@ -49,6 +50,7 @@ assert_guide "$claude"
 assert_guide "$codex"
 [[ "$(readlink "$destination")" == "$source_dir" ]]
 cmp "$source_dir/SKILL.md" "$destination/SKILL.md"
+cmp "$source_dir/check.py" "$destination/check.py"
 install_guides
 assert_guide "$claude"
 assert_guide "$codex"

@@ -7,7 +7,7 @@ description: 個人向けWebアプリの新規作成・初回デプロイ・共�
 
 依頼された範囲の工程だけを進める。準備や設計だけの依頼では公開しない。既存アプリの構成見直しで初回公開の手順を再実行しない。
 
-## 1. 実装前に6アプリの現行 main を比較する
+## 1. 実装前に7アプリの現行 main を比較する
 
 `ttokutake` の次のリポジトリで参照した SHA を控え、機能ごとに近い検証済みの構成を選ぶ。
 
@@ -17,8 +17,29 @@ description: 個人向けWebアプリの新規作成・初回デプロイ・共�
 - `supermarket-flyers` は限定公開、埋め込みWorkerの実動作、PWA復帰時の再認証と紙面の鮮度。上流の保存指定を守り、認証切れでも読める永続キャッシュを作らない。
 - `nba-scores` は共有DOのキャッシュ・外部API利用上限、試合・選手データの再利用。
 - `shared-shopping-list` は限定公開、SQLite DOのスキーマ・期限削除・通知、合成データによるローカル再現。
+- `photo-backup` は限定公開、会員別の目録、外部ストレージ、明示的な配信許可。
 
 README・仕様・設計と、Node・pnpmの指定、package.json、ロックファイル、Actions、Wrangler、必要な infra を照合する。Dependency Review・CodeQL・Renovateの設定と、実際の必須チェック・実行履歴・Botの稼働は分けて確認する。
+
+### 共通設定と定期点検
+
+共通構成の見直しと既存の定期点検では、Cloud の dotfiles ルートで既存の Python 3・PyYAML・認証済み gh を使う。
+
+```sh
+python -X utf8 .agents/skills/personal-app-bootstrap/check.py
+```
+
+7件の main を SHA で固定し、CI のジョブ・起動条件・登録名の参照と GitHub 実設定を読み取り比較する。Renovate は JSON の内容を過半数と比較する。全件共通の誤りや Bot の稼働は別途確認する。差分・未確認はどちらも終了コード 1。
+
+**Windows では Python を起動せず、追加インストールを求めない。** 自動インストールもしない。PC の利用が許可されているときだけ、Cloud の 403・非開示項目を既存の認証済み gh で補う。対象の `$repo` は `ttokutake/リポジトリ名`。先に `gh api "repos/$repo/branches/main" --jq .commit.sha` で SHA の一致を確認する。異なる場合は新しい main で比較し直す。
+
+- 登録名だけを `gh variable list -R $repo --json name` と `gh secret list -R $repo --json name` で取得する。Environment は各コマンドに `--env cloudflare-production` を足し、限定公開では `--env cloudflare-read` も別に調べる。check.py の期待名・スコープと出力の参照先を照合する。値・会員情報・生の一覧応答は取得、保存、表示しない。
+- 管理項目は `gh api "repos/$repo/<未確認のパス>" --method GET` で必要な項目だけに絞る。`code-scanning/default-setup` は `--jq '{state,schedule,languages}'` で configured・weekly・Actions と JS/TS を確認する。リポジトリ本体は `--jq '[.security_and_analysis | .secret_scanning.status, .secret_scanning_push_protection.status]'` で両方 enabled を確認する。
+- `vulnerability-alerts` は `--silent` で成功（204）、`automated-security-fixes` は `--jq .enabled` で false を確認する。後者の 404 は前者で管理アクセスを確認できた場合だけ無効と扱う。
+
+報告では Cloud の差分・Windows で補った結果・残る未確認を SHA と項目別に分ける。アクセス不能や非開示を「登録なし」と解釈せず、差分・未確認が残れば合格にしない。
+
+新規作成時は `ci.yml`（CI）の `verify`、CodeQL Default setup、main 限定の `cloudflare-production` を基本にする。限定公開だけ `cloudflare-read` と `access-audit.yml`（Production Access audit）を追加する。旧名は送信側・必須チェックの両方を確認する。写真の `PHOTO_BACKUP_MODE` は未設定を許容する。
 
 ## 2. 実行環境と機能の境界で構成する
 
